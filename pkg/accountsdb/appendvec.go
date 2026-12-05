@@ -8,6 +8,7 @@ import (
 	"github.com/Overclock-Validator/mithril/pkg/accounts"
 	"github.com/Overclock-Validator/mithril/pkg/util"
 	"github.com/gagliardetto/solana-go"
+	"github.com/valyala/bytebufferpool"
 )
 
 type AppendVecAccount struct {
@@ -23,10 +24,21 @@ type AppendVecAccount struct {
 	Data         []byte
 }
 
+// AppendVecAccount.Clone creates a deep copy of the account.
+func (acct *AppendVecAccount) Clone() *AppendVecAccount {
+	if acct == nil {
+		return nil
+	}
+	clone := *acct
+	clone.Data = make([]byte, len(acct.Data))
+	copy(clone.Data, acct.Data)
+	return &clone
+}
+
 const (
-	hdrLen        = 136
-	dataLenOffset = 8
-	pubkeyOffset  = 16
+	HdrLen        = 136
+	DataLenOffset = 8
+	PubkeyOffset  = 16
 )
 
 type appendVecParser struct {
@@ -39,18 +51,18 @@ type appendVecParser struct {
 }
 
 func (parser *appendVecParser) ParseNextAcct(pk *solana.PublicKey, a *AccountIndexEntry) error {
-	if parser.Offset+hdrLen > parser.FileSize {
+	if parser.Offset+HdrLen > parser.FileSize {
 		return fmt.Errorf("overflow")
 	}
 
-	dataLen := binary.LittleEndian.Uint64(parser.Buf[parser.Offset+dataLenOffset : parser.Offset+dataLenOffset+8])
+	dataLen := binary.LittleEndian.Uint64(parser.Buf[parser.Offset+DataLenOffset : parser.Offset+DataLenOffset+8])
 
-	*pk = solana.PublicKeyFromBytes(parser.Buf[parser.Offset+pubkeyOffset : parser.Offset+pubkeyOffset+32])
+	*pk = solana.PublicKeyFromBytes(parser.Buf[parser.Offset+PubkeyOffset : parser.Offset+PubkeyOffset+32])
 	a.Slot = parser.Slot
 	a.FileId = parser.FileId
 	a.Offset = parser.Offset
 
-	parser.Offset += hdrLen
+	parser.Offset += HdrLen
 
 	if parser.Offset+dataLen > parser.FileSize {
 		return fmt.Errorf("overflow")
@@ -63,7 +75,7 @@ func (parser *appendVecParser) ParseNextAcct(pk *solana.PublicKey, a *AccountInd
 
 func (acct *AppendVecAccount) Unmarshal(buf io.Reader) error {
 	var err error
-	var hdrBytes [hdrLen]byte
+	var hdrBytes [HdrLen]byte
 	_, err = buf.Read(hdrBytes[:])
 	if err != nil {
 		return err
@@ -89,7 +101,7 @@ var padding [2048]byte
 
 func (acct *AppendVecAccount) Marshal(buf io.Writer) error {
 	var err error
-	var hdrBytes [hdrLen]byte
+	var hdrBytes [HdrLen]byte
 
 	binary.LittleEndian.PutUint64(hdrBytes[:8], acct.WriteVersion)
 	binary.LittleEndian.PutUint64(hdrBytes[8:16], acct.DataLen)
@@ -128,10 +140,18 @@ func (acct *AppendVecAccount) Marshal(buf io.Writer) error {
 	return nil
 }
 
+func (acct *AppendVecAccount) ToBuffer() (bytebufferpool.ByteBuffer, error) {
+	var buf bytebufferpool.ByteBuffer
+	err := acct.Marshal(&buf)
+	return buf, err
+}
+
 func (appendVecAcct *AppendVecAccount) ToAccount() *accounts.Account {
-	acct := &accounts.Account{Key: appendVecAcct.Pubkey, Lamports: appendVecAcct.Lamports,
+	acct := &accounts.Account{
+		Key: appendVecAcct.Pubkey, Lamports: appendVecAcct.Lamports,
 		RentEpoch: appendVecAcct.RentEpoch, Owner: appendVecAcct.Owner, Executable: appendVecAcct.Executable,
-		Data: appendVecAcct.Data}
+		Data: appendVecAcct.Data,
+	}
 
 	return acct
 }
